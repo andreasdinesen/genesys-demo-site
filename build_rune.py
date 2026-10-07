@@ -417,7 +417,7 @@ def byg_yaml(version):
                    'script': opdater_script(version)},
         'startup': {
             'command': STARTUP,
-            # Serverens linje er »… lytter på port 8920 (data: …)«. Regexen
+            # Serverens linje er »… lytter på port 8917 (data: …)«. Regexen
             # skrives ASCII: panelets matchning paa et flerbyte-tegn er ubevist,
             # og et done_regex, der aldrig rammer, giver en rune, der ser ud til
             # at haenge i opstart, selv om serveren koerer fint.

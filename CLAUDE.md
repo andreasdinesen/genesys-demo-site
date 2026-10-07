@@ -16,7 +16,10 @@ er styringen. Alt bor i én SQLite-fil i `/data`.
   Bump **kun** når Andreas har godkendt en udgivelse — ellers brændes numre af
   på noget, der aldrig blev pushet.
 - **Commit og push kræver et udtrykkeligt ja.** Repoet er offentligt, og
-  install-scriptet henter fra taggen `vN`: et push er en udgivelse.
+  serveren henter selv nyeste tag `vN` ved hver genstart (`app/kilde.js`):
+  et push + tag er en udgivelse.
+- **`RUNE_VERSION`** i `build_rune.py` følger IKKE `APP_VERSION` — bump den kun,
+  når YAML'en selv ændrer sig. Build'et fejler, hvis den overhaler `APP_VERSION`.
 - **Hemmeligheder forlader aldrig serveren.** `genesys_client_secret`,
   `gate_hash` og `gate_salt` står i `INDSTILLINGER` med `hemmelig: true` og
   filtreres fra i både `/api/admin/data` og eksporten. Nye hemmeligheder skal
@@ -50,7 +53,7 @@ prøves uden at røre Genesys.
 
 ## Lokal kørsel
 
-`~/.claude/launch.json` har en post `genesys-demo-site` på port 8920 med
+`~/.claude/launch.json` har en post `genesys-demo-site` på port 8917 med
 DATA_DIR i en scratch-mappe.
 
 ## Ting, der er lette at gøre forkert

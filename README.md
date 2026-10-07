@@ -100,7 +100,7 @@ Importerede sider får hverken sitets menu eller css. Det er meningen.
 ## Udvikling
 
 ```bash
-BIND_PORT=8920 DATA_DIR=/tmp/gds node app/server.js   # kør lokalt
+BIND_PORT=8917 DATA_DIR=/tmp/gds node app/server.js   # kør lokalt
 node --test tests/*.test.mjs                          # prøverne
 python3 build_rune.py                                 # byg runen
 ```
