@@ -10,7 +10,7 @@
 
 'use strict';
 
-const APP_VERSION = 3;
+const APP_VERSION = 4;
 
 /* Al tilstand ét sted. `data` er svaret fra /api/admin/data - den er
  * sandheden, og alt tegnes ud fra den. */
@@ -114,6 +114,38 @@ function datoTid(iso) {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('da-DK', { dateStyle: 'short', timeStyle: 'short' });
 }
 
+/**
+ * Kopiér tekst. `navigator.clipboard` findes kun over https/localhost, og
+ * panelets IP:port er ren http - derfor reserven med et skjult felt.
+ */
+async function kopiér(tekst, okTekst = 'Kopieret') {
+  try {
+    await navigator.clipboard.writeText(tekst);
+  } catch {
+    const felt = document.createElement('textarea');
+    felt.value = tekst;
+    felt.style.cssText = 'position:fixed;top:0;opacity:0';
+    document.body.appendChild(felt);
+    felt.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { /* ok forbliver false */ }
+    felt.remove();
+    if (!ok) { sig('Kunne ikke kopiere – markér teksten selv', 'fejl'); return; }
+  }
+  sig(okTekst);
+}
+
+/** Sitets kode, som den staar paa Oversigt og Adgang. */
+function tegnSitetsKode() {
+  const l = laas();
+  if (!l.kodeordSat) return '';
+  if (!l.kodeord) {
+    return '<p class="advarsel lille">Koden blev sat, før den kunne vises her. Skriv den igen under Adgang (er det den samme, bliver ingen logget ud) – eller log ind på sitet med den én gang.</p>';
+  }
+  return `<p class="kodelinje">Kode til sitet: <span class="mono kode">${esc(l.kodeord)}</span>
+    <button class="knap knap-tekst" type="button" data-handling="kopierSitetsKode">Kopiér</button></p>`;
+}
+
 /* --------------------------------------------------------------------- temaet */
 
 function tema() {
@@ -136,6 +168,8 @@ function saetTema(vaerdi) {
 const HANDLINGER = {};
 const FORMER = {};
 const EFTER = [];
+
+HANDLINGER.kopierSitetsKode = () => kopiér(laas().kodeord, 'Koden er kopieret');
 
 async function haandter(navn, el) {
   const f = HANDLINGER[navn];

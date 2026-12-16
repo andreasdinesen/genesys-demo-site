@@ -46,6 +46,58 @@ function laesEditor() {
   }
 }
 
+/* ---------------------------------------------- web messaging og adgang pr. side
+
+   Paa skaermen er det ÉT valg: ingen, standard eller en navngiven opsaetning.
+   I databasen er det to felter (widget + messenger), fordi siderne fra foer v4
+   kun havde det foerste.                                                      */
+
+const INGEN_CHAT = 'ingen';
+const messagingValg = (s) => (s.widget === false ? INGEN_CHAT : (s.messenger || ''));
+const messagingFelter = (valg) => (valg === INGEN_CHAT
+  ? { widget: false, messenger: '' } : { widget: true, messenger: valg || '' });
+
+function messagingNavn(s) {
+  if (s.widget === false) return 'ingen';
+  const m = ((S.data && S.data.messengers) || []).find((x) => x.id === s.messenger);
+  if (m) return m.navn;
+  return indst().genesys_widget === '1' && indst().genesys_deployment_id ? 'standard' : 'standard (slået fra)';
+}
+
+function messagingOptions(valgt) {
+  const liste = [{ id: '', navn: 'Standard' }]
+    .concat((S.data && S.data.messengers) || [], [{ id: INGEN_CHAT, navn: 'Ingen chat på siden' }]);
+  return liste.map((m) => `<option value="${esc(m.id)}"${m.id === valgt ? ' selected' : ''}>${esc(m.navn)}</option>`).join('');
+}
+
+const sideAdresse = (s) => `${location.origin}${s.forside ? '/' : `/${s.slug}`}`;
+
+/** En kode, der kan laeses op i telefonen: ingen 0/o, 1/l/i. */
+function foreslaaKode() {
+  const tegnene = 'abcdefghjkmnpqrstuvwxyz23456789';
+  /* 248 = 8 * 31: resten kasseres, saa alle tegn er lige sandsynlige. */
+  let ud = '';
+  while (ud.length < 8) {
+    const [n] = crypto.getRandomValues(new Uint8Array(1));
+    if (n < 248) ud += tegnene[n % 31];
+  }
+  return ud;
+}
+
+HANDLINGER.kopierLink = (el) => {
+  const s = ((S.data && S.data.sider) || []).find((x) => x.id === el.dataset.id);
+  if (!s) return;
+  kopiér(s.kode ? `${sideAdresse(s)}\nKode: ${s.kode}` : sideAdresse(s),
+    s.kode ? 'Link og kode er kopieret' : 'Linket er kopieret');
+};
+
+HANDLINGER.nyKode = () => {
+  /* Direkte i feltet, uden gentegning: den ville laese det tomme HTML-felt ind
+   * og paastaa, at en importeret side ingen HTML har. */
+  const felt = $('[data-felt="kode"]');
+  if (felt) felt.value = foreslaaKode();
+};
+
 /* ------------------------------------------------------------------- listen */
 
 function tegnSider() {
@@ -60,9 +112,9 @@ function tegnSider() {
   </div>
 </header>
 
-<section class="kort">
+<section class="kort rulbar">
   <table class="tabel">
-    <thead><tr><th>Titel</th><th>Adresse</th><th>Type</th><th>Menu</th><th>Widget</th><th></th></tr></thead>
+    <thead><tr><th>Titel</th><th>Adresse</th><th>Type</th><th>Menu</th><th>Chat</th><th>Egen kode</th><th></th></tr></thead>
     <tbody>
       ${liste.map((s) => `<tr>
         <td>
@@ -72,8 +124,10 @@ function tegnSider() {
         <td class="mono"><a href="${s.forside ? '/' : `/${esc(s.slug)}`}" target="_blank" rel="noopener">${s.forside ? '/' : `/${esc(s.slug)}`}</a></td>
         <td>${esc((((S.data && S.data.sidetyper) || []).find((t) => t.id === s.type) || {}).navn || s.type)}</td>
         <td>${s.nav ? 'ja' : 'nej'}</td>
-        <td>${s.widget ? 'ja' : 'nej'}</td>
+        <td>${esc(messagingNavn(s))}</td>
+        <td>${s.kode ? `<span class="mono kode">${esc(s.kode)}</span>` : '<span class="daemp">–</span>'}</td>
         <td class="hoejre">
+          <button class="knap knap-tekst" type="button" data-handling="kopierLink" data-id="${esc(s.id)}" title="${s.kode ? 'Kopiér link og kode' : 'Kopiér link'}">Kopiér link</button>
           <button class="knap knap-tekst" type="button" data-handling="flytSide" data-id="${esc(s.id)}" data-retning="-1" title="Flyt op">↑</button>
           <button class="knap knap-tekst" type="button" data-handling="flytSide" data-id="${esc(s.id)}" data-retning="1" title="Flyt ned">↓</button>
           <button class="knap knap-tekst" type="button" data-handling="sletSide" data-id="${esc(s.id)}">Slet</button>
@@ -90,6 +144,11 @@ function tegnSider() {
   <form data-form="import" class="stablet">
     <label>Adresse<input name="url" type="url" placeholder="http://example.com/side.html"></label>
     <label>… eller indsæt HTML<textarea name="html" rows="5" placeholder="&lt;!DOCTYPE html&gt; …"></textarea></label>
+    <div class="gitter to">
+      <label>Web messaging<select name="messaging">${messagingOptions('')}</select></label>
+      <label>Egen kode (valgfri)<input name="kode" autocomplete="off" spellcheck="false" maxlength="60">
+        <span class="hint">Koden åbner kun denne side, ikke resten af sitet.</span></label>
+    </div>
     <label class="afkryds"><input type="checkbox" name="nav"> Vis i menuen</label>
     <button class="knap" type="submit">Importér</button>
   </form>
@@ -123,9 +182,22 @@ function tegnEditor() {
     <div class="afkrydsgruppe">
       <label class="afkryds"><input type="checkbox" data-felt="nav" ${s.nav ? 'checked' : ''}> Vis i menuen</label>
       <label class="afkryds"><input type="checkbox" data-felt="forside" ${s.forside ? 'checked' : ''}> Er forsiden</label>
-      <label class="afkryds"><input type="checkbox" data-felt="widget" ${s.widget ? 'checked' : ''}> Genesys-widget på siden</label>
     </div>
   </div>
+</section>
+
+<section class="kort">
+  <h2>Web messaging og adgang</h2>
+  <div class="gitter to">
+    <label>Web messaging på siden<select data-felt="messaging">${messagingOptions(s.messaging !== undefined ? s.messaging : messagingValg(s))}</select>
+      <span class="hint">Opsætningerne oprettes under Genesys.</span></label>
+    <label>Egen kode (valgfri)
+      <span class="medknap"><input class="mono" data-felt="kode" value="${esc(s.kode || '')}" maxlength="60" autocomplete="off" spellcheck="false" placeholder="ingen">
+        <button class="knap knap-linje" type="button" data-handling="nyKode">Foreslå</button></span>
+      <span class="hint">Koden åbner kun denne side, og siden kræver den altid – også når resten af sitet er åbent. Sitets egen kode virker også.</span></label>
+  </div>
+  ${s.id ? `<p class="kodelinje">Direkte link: <a class="mono" href="${esc(sideAdresse(s))}" target="_blank" rel="noopener">${esc(sideAdresse(s))}</a></p>
+  <p class="daemp lille">Gem først – brug så »Kopiér link« på listen, der tager både link og kode med.</p>` : ''}
 </section>
 
 ${tegnTypeFelter(s)}`;
@@ -248,7 +320,7 @@ function tegnSektioner(s) {
 
 HANDLINGER.nySide = () => {
   S.view = 'sider';
-  S.redigerer = { title: 'Ny side', slug: '', type: 'indhold', nav: true, forside: false, widget: true, data: {} };
+  S.redigerer = { title: 'Ny side', slug: '', type: 'indhold', nav: true, forside: false, widget: true, messenger: '', kode: '', data: {} };
   tegn();
 };
 
@@ -267,7 +339,7 @@ HANDLINGER.gemSide = async () => {
   const s = S.redigerer;
   const krop = {
     title: s.title, slug: s.slug, type: s.type, nav: s.nav, forside: s.forside,
-    widget: s.widget, data: s.data || {},
+    kode: s.kode || '', data: s.data || {}, ...messagingFelter(s.messaging),
   };
   /* Tomt HTML-felt betyder »behold det, der er«. Ellers ville et aabent
    * redigeringsvindue kunne toemme en importeret side ved et uheld. */
@@ -346,7 +418,7 @@ HANDLINGER.hentIgen = async () => {
   if (!s.source_url) return sig('Skriv en adresse først', 'fejl');
   const svar = await proev(() => api('/import', {
     metode: 'POST',
-    krop: { id: s.id, url: s.source_url, slug: s.slug, title: s.title, nav: s.nav, widget: s.widget },
+    krop: { id: s.id, url: s.source_url, slug: s.slug, title: s.title, nav: s.nav, kode: s.kode || '', ...messagingFelter(s.messaging) },
   }), 'Siden er hentet igen');
   if (!svar) return;
   await proev(async () => { await hentData(); });
@@ -358,7 +430,7 @@ FORMER.import = async (felter) => {
   if (!felter.url && !felter.html) return sig('Skriv en adresse eller indsæt HTML', 'fejl');
   const svar = await proev(() => api('/import', {
     metode: 'POST',
-    krop: { url: felter.url || '', html: felter.html || '', nav: Boolean(felter.nav) },
+    krop: { url: felter.url || '', html: felter.html || '', nav: Boolean(felter.nav), kode: felter.kode || '', ...messagingFelter(felter.messaging) },
   }), 'Siden er importeret');
   if (!svar) return;
   await proev(async () => { await hentData(); });

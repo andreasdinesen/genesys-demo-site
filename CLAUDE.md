@@ -24,6 +24,11 @@ er styringen. Alt bor i én SQLite-fil i `/data`.
   `gate_hash` og `gate_salt` står i `INDSTILLINGER` med `hemmelig: true` og
   filtreres fra i både `/api/admin/data` og eksporten. Nye hemmeligheder skal
   markeres samme sted.
+  Undtagelsen er demo-koderne (`gate_kodeord` og `pages.kode`): Andreas vil
+  kunne se dem i admin. De sendes kun bag admin-login (`laasTilAdmin()` og
+  siderne i `/data`) og er aldrig med i eksporten.
+- **Adgang afgøres ét sted**: `sideAdgang()` i `server.js`. En side med egen kode
+  er lukket, også når sitets lås er åben, og menuen filtreres med samme funktion.
 - **Ingen npm-pakker.** node:http, node:sqlite, node:crypto — det er listen.
 - **Ingen CSP på demo-sitet.** Se README. Widget, importeret side og
   »ekstra kode« skal kunne hente udefra.
@@ -47,7 +52,8 @@ node --test tests/*.test.mjs
 ```
 
 De dækker artikel-rendereren, Genesys-klienten (med opdigtet net og styret ur),
-importen og skabelonerne. `tests/genesys.test.mjs` viser mønsteret: klienten
+importen, skabelonerne og adgangen (`adgang.test.mjs` starter en rigtig server
+på en v3-database). `tests/genesys.test.mjs` viser mønsteret: klienten
 får både `hent` og `nu` injiceret, så både 401-retry og cachens udløb kan
 prøves uden at røre Genesys.
 

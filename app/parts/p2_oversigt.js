@@ -43,7 +43,8 @@ function tegnOversigt() {
       <button class="knap knap-tekst" type="button" data-handling="laasSkift">${l.taendt ? 'Slå låsen helt fra' : 'Slå låsen til'}</button>
     ` : '<button class="knap" type="button" data-gaa="sikkerhed">Sæt et kodeord først</button>'}
   </div>
-  ${l.kodeordSat ? '<p class="daemp lille">Et åbent vindue lukker sig selv – også hvis du glemmer det. Låsen gælder hele sitet, ikke admin.</p>' : ''}
+  ${tegnSitetsKode()}
+  ${l.kodeordSat ? '<p class="daemp lille">Et åbent vindue lukker sig selv – også hvis du glemmer det. Låsen gælder hele sitet, ikke admin. Sider med deres egen kode bliver ved med at kræve den.</p>' : ''}
 </section>
 
 <div class="gitter to">
@@ -51,6 +52,7 @@ function tegnOversigt() {
     <h2>Genesys</h2>
     <dl class="fakta">
       <dt>Widget på sitet</dt><dd>${i.genesys_widget === '1' && i.genesys_deployment_id ? 'Ja' : 'Nej'}</dd>
+      <dt>Ekstra opsætninger</dt><dd>${((S.data && S.data.messengers) || []).length}</dd>
       <dt>Region</dt><dd>${esc(i.genesys_env || '–')}</dd>
       <dt>Deployment-id</dt><dd class="mono">${i.genesys_deployment_id ? `${esc(String(i.genesys_deployment_id).slice(0, 8))}…` : '–'}</dd>
       <dt>Vidensbase</dt><dd>${g.kbId ? 'valgt' : 'ikke valgt'}</dd>

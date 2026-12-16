@@ -141,3 +141,23 @@ test('artikel-adresser bygges af id og en slug af titlen', () => {
   }));
   assert.ok(html.includes('/hjaelp/artikel/abc-123/saadan-skifter-du-kode'));
 });
+
+const KUNDE = { id: 'k1', navn: 'Kunde', env: 'prod-euw1', domaene: 'mypurecloud.ie', deployment_id: 'aaaaaaaa-902b-415d-a396-1c4aea94130a' };
+
+test('en side med sin egen opsaetning faar den - og kun den', () => {
+  const html = sider.sideWidget({ widget: true, messenger: 'k1' }, INDST, [KUNDE]);
+  assert.ok(html.includes(KUNDE.deployment_id));
+  assert.ok(html.includes('https://apps.mypurecloud.ie/'));
+  assert.ok(!html.includes(INDST.genesys_deployment_id));
+});
+
+test('uden eget valg faar siden standard, og »ingen chat« vinder over alt', () => {
+  assert.equal(sider.sideWidget({ widget: true, messenger: '' }, INDST, [KUNDE]), sider.widgetSnippet(INDST));
+  assert.equal(sider.sideWidget({ widget: false, messenger: 'k1' }, INDST, [KUNDE]), '');
+});
+
+test('kundens opsaetning virker, selv om standard er slaaet fra', () => {
+  const fra = Object.assign({}, INDST, { genesys_widget: '0' });
+  assert.equal(sider.sideWidget({ widget: true, messenger: '' }, fra, [KUNDE]), '');
+  assert.ok(sider.sideWidget({ widget: true, messenger: 'k1' }, fra, [KUNDE]).includes(KUNDE.deployment_id));
+});

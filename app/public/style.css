@@ -147,6 +147,13 @@ input[disabled] { opacity: .5; }
 .kortfelt { background: var(--panel2); }
 legend { font-size: 12px; font-weight: 700; color: var(--daemp); text-transform: uppercase; letter-spacing: .06em; padding: 0 6px; }
 
+.kodelinje { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0; overflow-wrap: anywhere; }
+.kode { background: var(--panel2); border: 1px solid var(--kant); border-radius: var(--r-lille); padding: 3px 8px; user-select: all; }
+.medknap { display: flex; gap: 8px; }
+.rulbar { overflow-x: auto; }
+.tabel .hoejre { white-space: nowrap; }
+.valgliste li.messenger { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+
 /* ----------------------------------------------------------------- tabeller */
 
 .tabel { width: 100%; border-collapse: collapse; }

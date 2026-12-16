@@ -1,6 +1,6 @@
 'use strict';
 /* GENERERET FIL - redigér app/parts/p*.js og koer build_rune.py.
- * Samlet af 6 dele til version 3. */
+ * Samlet af 6 dele til version 4. */
 
 /* ===== p1_core.js ===== */
 /*
@@ -12,7 +12,7 @@
  * Versionen bor ÉT sted: konstanten herunder. Build'et laeser den og stempler
  * den paa runens `version:` og paa ?v=-adresserne i index.html.
  */
-const APP_VERSION = 3;
+const APP_VERSION = 4;
 
 /* Al tilstand ét sted. `data` er svaret fra /api/admin/data - den er
  * sandheden, og alt tegnes ud fra den. */
@@ -116,6 +116,38 @@ function datoTid(iso) {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('da-DK', { dateStyle: 'short', timeStyle: 'short' });
 }
 
+/**
+ * Kopiér tekst. `navigator.clipboard` findes kun over https/localhost, og
+ * panelets IP:port er ren http - derfor reserven med et skjult felt.
+ */
+async function kopiér(tekst, okTekst = 'Kopieret') {
+  try {
+    await navigator.clipboard.writeText(tekst);
+  } catch {
+    const felt = document.createElement('textarea');
+    felt.value = tekst;
+    felt.style.cssText = 'position:fixed;top:0;opacity:0';
+    document.body.appendChild(felt);
+    felt.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { /* ok forbliver false */ }
+    felt.remove();
+    if (!ok) { sig('Kunne ikke kopiere – markér teksten selv', 'fejl'); return; }
+  }
+  sig(okTekst);
+}
+
+/** Sitets kode, som den staar paa Oversigt og Adgang. */
+function tegnSitetsKode() {
+  const l = laas();
+  if (!l.kodeordSat) return '';
+  if (!l.kodeord) {
+    return '<p class="advarsel lille">Koden blev sat, før den kunne vises her. Skriv den igen under Adgang (er det den samme, bliver ingen logget ud) – eller log ind på sitet med den én gang.</p>';
+  }
+  return `<p class="kodelinje">Kode til sitet: <span class="mono kode">${esc(l.kodeord)}</span>
+    <button class="knap knap-tekst" type="button" data-handling="kopierSitetsKode">Kopiér</button></p>`;
+}
+
 /* --------------------------------------------------------------------- temaet */
 
 function tema() {
@@ -138,6 +170,8 @@ function saetTema(vaerdi) {
 const HANDLINGER = {};
 const FORMER = {};
 const EFTER = [];
+
+HANDLINGER.kopierSitetsKode = () => kopiér(laas().kodeord, 'Koden er kopieret');
 
 async function haandter(navn, el) {
   const f = HANDLINGER[navn];
@@ -341,7 +375,8 @@ function tegnOversigt() {
       <button class="knap knap-tekst" type="button" data-handling="laasSkift">${l.taendt ? 'Slå låsen helt fra' : 'Slå låsen til'}</button>
     ` : '<button class="knap" type="button" data-gaa="sikkerhed">Sæt et kodeord først</button>'}
   </div>
-  ${l.kodeordSat ? '<p class="daemp lille">Et åbent vindue lukker sig selv – også hvis du glemmer det. Låsen gælder hele sitet, ikke admin.</p>' : ''}
+  ${tegnSitetsKode()}
+  ${l.kodeordSat ? '<p class="daemp lille">Et åbent vindue lukker sig selv – også hvis du glemmer det. Låsen gælder hele sitet, ikke admin. Sider med deres egen kode bliver ved med at kræve den.</p>' : ''}
 </section>
 
 <div class="gitter to">
@@ -349,6 +384,7 @@ function tegnOversigt() {
     <h2>Genesys</h2>
     <dl class="fakta">
       <dt>Widget på sitet</dt><dd>${i.genesys_widget === '1' && i.genesys_deployment_id ? 'Ja' : 'Nej'}</dd>
+      <dt>Ekstra opsætninger</dt><dd>${((S.data && S.data.messengers) || []).length}</dd>
       <dt>Region</dt><dd>${esc(i.genesys_env || '–')}</dd>
       <dt>Deployment-id</dt><dd class="mono">${i.genesys_deployment_id ? `${esc(String(i.genesys_deployment_id).slice(0, 8))}…` : '–'}</dd>
       <dt>Vidensbase</dt><dd>${g.kbId ? 'valgt' : 'ikke valgt'}</dd>
@@ -457,6 +493,58 @@ function laesEditor() {
   }
 }
 
+/* ---------------------------------------------- web messaging og adgang pr. side
+
+   Paa skaermen er det ÉT valg: ingen, standard eller en navngiven opsaetning.
+   I databasen er det to felter (widget + messenger), fordi siderne fra foer v4
+   kun havde det foerste.                                                      */
+
+const INGEN_CHAT = 'ingen';
+const messagingValg = (s) => (s.widget === false ? INGEN_CHAT : (s.messenger || ''));
+const messagingFelter = (valg) => (valg === INGEN_CHAT
+  ? { widget: false, messenger: '' } : { widget: true, messenger: valg || '' });
+
+function messagingNavn(s) {
+  if (s.widget === false) return 'ingen';
+  const m = ((S.data && S.data.messengers) || []).find((x) => x.id === s.messenger);
+  if (m) return m.navn;
+  return indst().genesys_widget === '1' && indst().genesys_deployment_id ? 'standard' : 'standard (slået fra)';
+}
+
+function messagingOptions(valgt) {
+  const liste = [{ id: '', navn: 'Standard' }]
+    .concat((S.data && S.data.messengers) || [], [{ id: INGEN_CHAT, navn: 'Ingen chat på siden' }]);
+  return liste.map((m) => `<option value="${esc(m.id)}"${m.id === valgt ? ' selected' : ''}>${esc(m.navn)}</option>`).join('');
+}
+
+const sideAdresse = (s) => `${location.origin}${s.forside ? '/' : `/${s.slug}`}`;
+
+/** En kode, der kan laeses op i telefonen: ingen 0/o, 1/l/i. */
+function foreslaaKode() {
+  const tegnene = 'abcdefghjkmnpqrstuvwxyz23456789';
+  /* 248 = 8 * 31: resten kasseres, saa alle tegn er lige sandsynlige. */
+  let ud = '';
+  while (ud.length < 8) {
+    const [n] = crypto.getRandomValues(new Uint8Array(1));
+    if (n < 248) ud += tegnene[n % 31];
+  }
+  return ud;
+}
+
+HANDLINGER.kopierLink = (el) => {
+  const s = ((S.data && S.data.sider) || []).find((x) => x.id === el.dataset.id);
+  if (!s) return;
+  kopiér(s.kode ? `${sideAdresse(s)}\nKode: ${s.kode}` : sideAdresse(s),
+    s.kode ? 'Link og kode er kopieret' : 'Linket er kopieret');
+};
+
+HANDLINGER.nyKode = () => {
+  /* Direkte i feltet, uden gentegning: den ville laese det tomme HTML-felt ind
+   * og paastaa, at en importeret side ingen HTML har. */
+  const felt = $('[data-felt="kode"]');
+  if (felt) felt.value = foreslaaKode();
+};
+
 /* ------------------------------------------------------------------- listen */
 
 function tegnSider() {
@@ -471,9 +559,9 @@ function tegnSider() {
   </div>
 </header>
 
-<section class="kort">
+<section class="kort rulbar">
   <table class="tabel">
-    <thead><tr><th>Titel</th><th>Adresse</th><th>Type</th><th>Menu</th><th>Widget</th><th></th></tr></thead>
+    <thead><tr><th>Titel</th><th>Adresse</th><th>Type</th><th>Menu</th><th>Chat</th><th>Egen kode</th><th></th></tr></thead>
     <tbody>
       ${liste.map((s) => `<tr>
         <td>
@@ -483,8 +571,10 @@ function tegnSider() {
         <td class="mono"><a href="${s.forside ? '/' : `/${esc(s.slug)}`}" target="_blank" rel="noopener">${s.forside ? '/' : `/${esc(s.slug)}`}</a></td>
         <td>${esc((((S.data && S.data.sidetyper) || []).find((t) => t.id === s.type) || {}).navn || s.type)}</td>
         <td>${s.nav ? 'ja' : 'nej'}</td>
-        <td>${s.widget ? 'ja' : 'nej'}</td>
+        <td>${esc(messagingNavn(s))}</td>
+        <td>${s.kode ? `<span class="mono kode">${esc(s.kode)}</span>` : '<span class="daemp">–</span>'}</td>
         <td class="hoejre">
+          <button class="knap knap-tekst" type="button" data-handling="kopierLink" data-id="${esc(s.id)}" title="${s.kode ? 'Kopiér link og kode' : 'Kopiér link'}">Kopiér link</button>
           <button class="knap knap-tekst" type="button" data-handling="flytSide" data-id="${esc(s.id)}" data-retning="-1" title="Flyt op">↑</button>
           <button class="knap knap-tekst" type="button" data-handling="flytSide" data-id="${esc(s.id)}" data-retning="1" title="Flyt ned">↓</button>
           <button class="knap knap-tekst" type="button" data-handling="sletSide" data-id="${esc(s.id)}">Slet</button>
@@ -501,6 +591,11 @@ function tegnSider() {
   <form data-form="import" class="stablet">
     <label>Adresse<input name="url" type="url" placeholder="http://example.com/side.html"></label>
     <label>… eller indsæt HTML<textarea name="html" rows="5" placeholder="&lt;!DOCTYPE html&gt; …"></textarea></label>
+    <div class="gitter to">
+      <label>Web messaging<select name="messaging">${messagingOptions('')}</select></label>
+      <label>Egen kode (valgfri)<input name="kode" autocomplete="off" spellcheck="false" maxlength="60">
+        <span class="hint">Koden åbner kun denne side, ikke resten af sitet.</span></label>
+    </div>
     <label class="afkryds"><input type="checkbox" name="nav"> Vis i menuen</label>
     <button class="knap" type="submit">Importér</button>
   </form>
@@ -534,9 +629,22 @@ function tegnEditor() {
     <div class="afkrydsgruppe">
       <label class="afkryds"><input type="checkbox" data-felt="nav" ${s.nav ? 'checked' : ''}> Vis i menuen</label>
       <label class="afkryds"><input type="checkbox" data-felt="forside" ${s.forside ? 'checked' : ''}> Er forsiden</label>
-      <label class="afkryds"><input type="checkbox" data-felt="widget" ${s.widget ? 'checked' : ''}> Genesys-widget på siden</label>
     </div>
   </div>
+</section>
+
+<section class="kort">
+  <h2>Web messaging og adgang</h2>
+  <div class="gitter to">
+    <label>Web messaging på siden<select data-felt="messaging">${messagingOptions(s.messaging !== undefined ? s.messaging : messagingValg(s))}</select>
+      <span class="hint">Opsætningerne oprettes under Genesys.</span></label>
+    <label>Egen kode (valgfri)
+      <span class="medknap"><input class="mono" data-felt="kode" value="${esc(s.kode || '')}" maxlength="60" autocomplete="off" spellcheck="false" placeholder="ingen">
+        <button class="knap knap-linje" type="button" data-handling="nyKode">Foreslå</button></span>
+      <span class="hint">Koden åbner kun denne side, og siden kræver den altid – også når resten af sitet er åbent. Sitets egen kode virker også.</span></label>
+  </div>
+  ${s.id ? `<p class="kodelinje">Direkte link: <a class="mono" href="${esc(sideAdresse(s))}" target="_blank" rel="noopener">${esc(sideAdresse(s))}</a></p>
+  <p class="daemp lille">Gem først – brug så »Kopiér link« på listen, der tager både link og kode med.</p>` : ''}
 </section>
 
 ${tegnTypeFelter(s)}`;
@@ -659,7 +767,7 @@ function tegnSektioner(s) {
 
 HANDLINGER.nySide = () => {
   S.view = 'sider';
-  S.redigerer = { title: 'Ny side', slug: '', type: 'indhold', nav: true, forside: false, widget: true, data: {} };
+  S.redigerer = { title: 'Ny side', slug: '', type: 'indhold', nav: true, forside: false, widget: true, messenger: '', kode: '', data: {} };
   tegn();
 };
 
@@ -678,7 +786,7 @@ HANDLINGER.gemSide = async () => {
   const s = S.redigerer;
   const krop = {
     title: s.title, slug: s.slug, type: s.type, nav: s.nav, forside: s.forside,
-    widget: s.widget, data: s.data || {},
+    kode: s.kode || '', data: s.data || {}, ...messagingFelter(s.messaging),
   };
   /* Tomt HTML-felt betyder »behold det, der er«. Ellers ville et aabent
    * redigeringsvindue kunne toemme en importeret side ved et uheld. */
@@ -757,7 +865,7 @@ HANDLINGER.hentIgen = async () => {
   if (!s.source_url) return sig('Skriv en adresse først', 'fejl');
   const svar = await proev(() => api('/import', {
     metode: 'POST',
-    krop: { id: s.id, url: s.source_url, slug: s.slug, title: s.title, nav: s.nav, widget: s.widget },
+    krop: { id: s.id, url: s.source_url, slug: s.slug, title: s.title, nav: s.nav, kode: s.kode || '', ...messagingFelter(s.messaging) },
   }), 'Siden er hentet igen');
   if (!svar) return;
   await proev(async () => { await hentData(); });
@@ -769,7 +877,7 @@ FORMER.import = async (felter) => {
   if (!felter.url && !felter.html) return sig('Skriv en adresse eller indsæt HTML', 'fejl');
   const svar = await proev(() => api('/import', {
     metode: 'POST',
-    krop: { url: felter.url || '', html: felter.html || '', nav: Boolean(felter.nav) },
+    krop: { url: felter.url || '', html: felter.html || '', nav: Boolean(felter.nav), kode: felter.kode || '', ...messagingFelter(felter.messaging) },
   }), 'Siden er importeret');
   if (!svar) return;
   await proev(async () => { await hentData(); });
@@ -963,7 +1071,7 @@ function tegnGenesys() {
 </header>
 
 <form class="kort" data-form="widget">
-  <h2>Web messaging</h2>
+  <h2>Web messaging · standard</h2>
   <div class="gitter to">
     <label>Region<select name="genesys_env">
       ${regioner.map((r) => `<option value="${esc(r.env)}"${r.env === i.genesys_env ? ' selected' : ''}>${esc(r.navn)} · ${esc(r.env)}</option>`).join('')}
@@ -972,6 +1080,7 @@ function tegnGenesys() {
       <span class="hint">Findes i Genesys Cloud under Admin → Messenger Deployments.</span></label>
   </div>
   <label class="afkryds"><input type="checkbox" name="genesys_widget" ${i.genesys_widget === '1' ? 'checked' : ''}> Læg widget’en på sitet</label>
+  <p class="daemp lille">Gælder alle sider, der ikke har valgt en anden opsætning herunder.</p>
   <button class="knap" type="submit">Gem</button>
   ${i.genesys_deployment_id ? `
   <details class="snippet">
@@ -984,9 +1093,11 @@ function tegnGenesys() {
   </details>` : ''}
 </form>
 
+${tegnMessengers(regioner)}
+
 <form class="kort" data-form="api">
   <h2>API-adgang til vidensbasen</h2>
-  <p class="daemp">Opret en OAuth-klient i Genesys Cloud med <strong>Client Credentials</strong> og en rolle, der har <span class="mono">knowledge:document:view</span> og <span class="mono">knowledge:knowledgebase:view</span>.</p>
+  <p class="daemp">Opret en OAuth-klient i Genesys Cloud med <strong>Client Credentials</strong> og en rolle, der har <span class="mono">knowledge:document:view</span>, <span class="mono">knowledge:knowledgebase:view</span> og <span class="mono">knowledge:category:view</span>.</p>
   <div class="gitter to">
     <label>Client ID<input class="mono" name="genesys_client_id" value="${esc(i.genesys_client_id || '')}" maxlength="80"></label>
     <label>Client Secret<input class="mono" name="genesys_client_secret" type="password" placeholder="${i.genesys_secret_sat ? '•••••••• (gemt – lad stå for at beholde)' : 'ikke sat'}" maxlength="200">
@@ -1021,6 +1132,86 @@ function tegnGenesys() {
   <button class="knap knap-linje" type="button" data-handling="gemKbTal">Gem</button>
 </section>`;
 }
+
+/**
+ * De ekstra opsaetninger.
+ *
+ * Hver har sin egen region og roerer IKKE api-adressen - en kundes org kan ligge
+ * et andet sted end den, vidensbasen hentes fra.
+ */
+function tegnMessengers(regioner) {
+  const liste = (S.data && S.data.messengers) || [];
+  const sider = (S.data && S.data.sider) || [];
+  const r = S.messenger;
+  return `
+<section class="kort">
+  <div class="korthoved">
+    <h2>Flere web messaging-opsætninger</h2>
+    ${r ? '' : '<button class="knap knap-linje" type="button" data-handling="nyMessenger">Tilføj opsætning</button>'}
+  </div>
+  <p class="daemp">Til en kundes løsning eller en test ved siden af din egen. Vælg opsætningen på den enkelte side under <button class="link" type="button" data-gaa="sider">Sider</button>.</p>
+  ${liste.length ? `<ul class="valgliste">${liste.map((m) => {
+    const brugt = sider.filter((s) => s.widget && s.messenger === m.id);
+    return `<li class="messenger">
+      <div><strong>${esc(m.navn)}</strong> <span class="daemp">${esc(m.env)}</span><br>
+        <span class="mono lille">${esc(m.deployment_id)}</span><br>
+        <span class="daemp lille">${brugt.length ? `Bruges på: ${brugt.map((s) => esc(s.title)).join(', ')}` : 'Bruges ikke på nogen side endnu'}</span></div>
+      <div class="knapraekke">
+        <button class="knap knap-tekst" type="button" data-handling="retMessenger" data-id="${esc(m.id)}">Ret</button>
+        <button class="knap knap-tekst" type="button" data-handling="sletMessenger" data-id="${esc(m.id)}">Slet</button>
+      </div></li>`;
+  }).join('')}</ul>` : ''}
+  ${r ? `<form data-form="messenger" class="${liste.length ? 'skillelinje' : ''}">
+    <div class="gitter tre">
+      <label>Navn<input name="navn" value="${esc(r.navn)}" maxlength="60" placeholder="fx Kunde A – test" required></label>
+      <label>Region<select name="env">
+        ${regioner.map((x) => `<option value="${esc(x.env)}"${x.env === r.env ? ' selected' : ''}>${esc(x.navn)} · ${esc(x.env)}</option>`).join('')}
+      </select></label>
+      <label>Deployment-id<input class="mono" name="deployment_id" value="${esc(r.deployment_id)}" maxlength="60" placeholder="00000000-0000-0000-0000-000000000000" required></label>
+    </div>
+    <p class="hint">Er deploymentet begrænset til bestemte domæner i Genesys Cloud, skal <span class="mono">${esc(location.hostname)}</span> stå på listen – ellers starter chatten ikke.</p>
+    <div class="knapraekke">
+      <button class="knap" type="submit">Gem opsætningen</button>
+      <button class="knap knap-tekst" type="button" data-handling="lukMessenger">Annullér</button>
+    </div>
+  </form>` : ''}
+</section>`;
+}
+
+HANDLINGER.nyMessenger = () => {
+  S.messenger = { id: '', navn: '', env: indst().genesys_env || 'prod-euc1', deployment_id: '' };
+  tegn();
+  const felt = $('[data-form="messenger"] [name="navn"]');
+  if (felt) felt.focus();
+};
+HANDLINGER.retMessenger = (el) => {
+  const m = ((S.data && S.data.messengers) || []).find((x) => x.id === el.dataset.id);
+  if (m) { S.messenger = Object.assign({}, m); tegn(); }
+};
+HANDLINGER.lukMessenger = () => { S.messenger = null; tegn(); };
+
+FORMER.messenger = async (felter) => {
+  const svar = await proev(() => api('/messengers', {
+    metode: 'POST', krop: Object.assign({ id: S.messenger && S.messenger.id }, felter),
+  }), 'Opsætningen er gemt');
+  if (!svar) return;
+  S.data.messengers = svar.messengers;
+  S.messenger = null;
+  tegn();
+};
+
+HANDLINGER.sletMessenger = async (el) => {
+  const m = ((S.data && S.data.messengers) || []).find((x) => x.id === el.dataset.id);
+  if (!m) return;
+  const brugt = ((S.data && S.data.sider) || []).filter((s) => s.messenger === m.id);
+  const ekstra = brugt.length ? `\n\nDisse sider går tilbage til standard: ${brugt.map((s) => s.title).join(', ')}` : '';
+  if (!window.confirm(`Slet »${m.navn}«?${ekstra}`)) return;
+  const svar = await proev(() => api(`/messengers/${m.id}`, { metode: 'DELETE' }), 'Opsætningen er slettet');
+  if (!svar) return;
+  if (S.messenger && S.messenger.id === m.id) S.messenger = null;
+  await proev(async () => { await hentData(); });
+  tegn();
+};
 
 FORMER.widget = async (felter) => {
   const svar = await proev(() => api('/indstillinger', {
@@ -1122,11 +1313,13 @@ function tegnSikkerhed() {
     ${l.laast ? 'Sitet er låst lige nu.' : (l.aabentVindue ? `Åbent i ${timerTilbage(l.aabenTil)} – derefter låses det automatisk.` : 'Låsen er slukket. Alle med adressen kan se sitet.')}
   </p>
 
+  ${tegnSitetsKode()}
+
   <form data-form="laaseKode" class="stablet">
-    <label>${l.kodeordSat ? 'Nyt kodeord til sitet' : 'Kodeord til sitet'}<input name="kodeord" type="password" autocomplete="new-password" minlength="4" placeholder="${l.kodeordSat ? 'Lad stå for at beholde det nuværende' : 'mindst 4 tegn'}"></label>
+    <label>${l.kodeordSat ? 'Nyt kodeord til sitet' : 'Kodeord til sitet'}<input name="kodeord" type="text" autocomplete="off" spellcheck="false" minlength="4" maxlength="200" placeholder="${l.kodeordSat ? 'Lad stå for at beholde det nuværende' : 'mindst 4 tegn'}"></label>
     <label>Tekst på låsesiden<input name="besked" value="${esc(i.gate_besked || '')}" maxlength="300"></label>
     <button class="knap" type="submit">Gem</button>
-    ${l.kodeordSat ? '<p class="daemp lille">Et nyt kodeord lukker alle, der er logget ind på sitet med det gamle.</p>' : ''}
+    ${l.kodeordSat ? '<p class="daemp lille">Et nyt kodeord lukker alle, der er logget ind på sitet med det gamle. Skal en kunde kun se sin egen side, så giv siden sin egen kode under Sider.</p>' : ''}
   </form>
 
   <div class="knapraekke skillelinje">
@@ -1151,7 +1344,7 @@ function tegnSikkerhed() {
 
 <section class="kort">
   <h2>Opsætningen ud og ind</h2>
-  <p class="daemp">Sider, tekster, farver og Genesys-opsætning som én fil. Hemmeligheder følger <strong>ikke</strong> med – client secret og sitets kodeord skal sættes igen bagefter.</p>
+  <p class="daemp">Sider, tekster, farver og Genesys-opsætning som én fil. Hemmeligheder følger <strong>ikke</strong> med – client secret og sitets kodeord skal sættes igen bagefter, og sider med egen kode får en ny, hvis de ikke findes i forvejen.</p>
   <div class="knapraekke">
     <a class="knap knap-linje" href="/api/admin/eksport" download>Hent opsætningen</a>
     <label class="knap knap-linje filknap">Indlæs opsætning<input type="file" accept="application/json,.json" data-opsaetning hidden></label>

@@ -24,11 +24,13 @@ function tegnSikkerhed() {
     ${l.laast ? 'Sitet er låst lige nu.' : (l.aabentVindue ? `Åbent i ${timerTilbage(l.aabenTil)} – derefter låses det automatisk.` : 'Låsen er slukket. Alle med adressen kan se sitet.')}
   </p>
 
+  ${tegnSitetsKode()}
+
   <form data-form="laaseKode" class="stablet">
-    <label>${l.kodeordSat ? 'Nyt kodeord til sitet' : 'Kodeord til sitet'}<input name="kodeord" type="password" autocomplete="new-password" minlength="4" placeholder="${l.kodeordSat ? 'Lad stå for at beholde det nuværende' : 'mindst 4 tegn'}"></label>
+    <label>${l.kodeordSat ? 'Nyt kodeord til sitet' : 'Kodeord til sitet'}<input name="kodeord" type="text" autocomplete="off" spellcheck="false" minlength="4" maxlength="200" placeholder="${l.kodeordSat ? 'Lad stå for at beholde det nuværende' : 'mindst 4 tegn'}"></label>
     <label>Tekst på låsesiden<input name="besked" value="${esc(i.gate_besked || '')}" maxlength="300"></label>
     <button class="knap" type="submit">Gem</button>
-    ${l.kodeordSat ? '<p class="daemp lille">Et nyt kodeord lukker alle, der er logget ind på sitet med det gamle.</p>' : ''}
+    ${l.kodeordSat ? '<p class="daemp lille">Et nyt kodeord lukker alle, der er logget ind på sitet med det gamle. Skal en kunde kun se sin egen side, så giv siden sin egen kode under Sider.</p>' : ''}
   </form>
 
   <div class="knapraekke skillelinje">
@@ -53,7 +55,7 @@ function tegnSikkerhed() {
 
 <section class="kort">
   <h2>Opsætningen ud og ind</h2>
-  <p class="daemp">Sider, tekster, farver og Genesys-opsætning som én fil. Hemmeligheder følger <strong>ikke</strong> med – client secret og sitets kodeord skal sættes igen bagefter.</p>
+  <p class="daemp">Sider, tekster, farver og Genesys-opsætning som én fil. Hemmeligheder følger <strong>ikke</strong> med – client secret og sitets kodeord skal sættes igen bagefter, og sider med egen kode får en ny, hvis de ikke findes i forvejen.</p>
   <div class="knapraekke">
     <a class="knap knap-linje" href="/api/admin/eksport" download>Hent opsætningen</a>
     <label class="knap knap-linje filknap">Indlæs opsætning<input type="file" accept="application/json,.json" data-opsaetning hidden></label>

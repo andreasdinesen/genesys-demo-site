@@ -75,6 +75,26 @@ function widgetSnippet(indst) {
 <!-- /Genesys Web Messaging -->`;
 }
 
+/**
+ * Den widget, netop denne side skal have.
+ *
+ * Tom `messenger` = standardopsaetningen fra indstillingerne, og den foelger
+ * fluebenet »Læg widget'en på sitet«. En side, der selv har valgt en anden
+ * opsaetning, faar den uanset fluebenet - saa en kundes loesning kan proeves paa
+ * én side, mens resten af sitet staar uden chat.
+ */
+function sideWidget(side, indst, messengers = []) {
+  if (side && !side.widget) return '';
+  const valgt = side && side.messenger ? messengers.find((m) => m.id === side.messenger) : null;
+  if (!valgt) return widgetSnippet(indst);
+  return widgetSnippet({
+    genesys_widget: '1',
+    genesys_env: valgt.env,
+    genesys_domaene: valgt.domaene,
+    genesys_deployment_id: valgt.deployment_id,
+  });
+}
+
 /* ------------------------------------------------------------------- skallen */
 
 function hoved(ctx) {
@@ -224,7 +244,7 @@ function tegnKontakt(side, ctx) {
     <div class="kort">
       <h2>Ring eller skriv</h2>
       <ul class="kontaktliste">${raekker}</ul>
-      ${ctx.indst.genesys_widget === '1' ? '<p><button class="knap knap-linje" type="button" data-aabn-chat>Åbn chatten</button></p>' : ''}
+      ${ctx.widget ? '<p><button class="knap knap-linje" type="button" data-aabn-chat>Åbn chatten</button></p>' : ''}
     </div>
   </div>
 </section>`;
@@ -442,7 +462,7 @@ const TYPER = {
 };
 
 module.exports = {
-  TYPER, dokument, widgetSnippet, slugify, link, farve, datoDk,
+  TYPER, dokument, widgetSnippet, sideWidget, slugify, link, farve, datoDk,
   tegnForside, tegnIndhold, tegnKontakt, tegnVidensbase, tegnArtikel, tegnKategori,
   tegnRaa, tegnLaas, tegnFejl, sektioner,
 };

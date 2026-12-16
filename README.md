@@ -47,6 +47,11 @@ demo-gæster bruger sitets eget kodeord og har ingen konto.
 Genesys Cloud (*Admin → Message → Messenger Deployments*). Snippet'en lægges
 derefter ordret ind på hver side – den samme, Genesys selv udleverer.
 
+**Flere opsætninger**: under *Flere web messaging-opsætninger* kan man lægge
+andre deployments ind med navn og egen region – fx en kundes løsning. Hver side
+vælger selv sin opsætning under **Sider**: standard, en af de navngivne eller
+ingen chat. Regionen på en ekstra opsætning påvirker ikke vidensbasen.
+
 ### 4 · Giv adgang til vidensbasen (valgfrit)
 
 Hjælpesiden henter artikler gennem Platform API'et og kræver en OAuth-klient:
@@ -54,7 +59,8 @@ Hjælpesiden henter artikler gennem Platform API'et og kræver en OAuth-klient:
 1. I Genesys Cloud: **Admin → Integrations → OAuth → Add client**
 2. Grant type: **Client Credentials**
 3. Giv klienten en rolle med mindst
-   `knowledge:document:view` og `knowledge:knowledgebase:view`
+   `knowledge:document:view`, `knowledge:knowledgebase:view` og
+   `knowledge:category:view`
 4. Kopiér **Client ID** og **Client Secret** ind i **Admin → Genesys → API-adgang**
 5. Tryk **Test forbindelsen** og vælg vidensbasen i listen
 
@@ -65,7 +71,14 @@ eksport – frontenden får kun at vide, *at* den er sat.
 
 **Admin → Adgang**: sæt et kodeord og slå låsen til. Før en demo trykker du
 **Åbn i 2/4/8 timer** på oversigten. Vinduet lukker sig selv – også hvis du
-glemmer det – og låsen gælder kun sitet, aldrig admin.
+glemmer det – og låsen gælder kun sitet, aldrig admin. Koden kan altid ses i admin.
+
+### 6 · Send en kunde direkte til sin side (valgfrit)
+
+Giv siden sin **egen kode** under **Sider**, og tryk **Kopiér link** – så følger
+både link og kode med. Koden åbner kun den ene side. Siden kræver den altid,
+også når resten af sitet er åbent, og den vises ikke i menuen for andre. Sitets
+egen kode åbner fortsat alt.
 
 ---
 
@@ -137,6 +150,10 @@ Taggen `vN` **skal** være pushet – det er den, install-scriptet henter.
 - Sitets lås er ét delt kodeord (scrypt-hashet) med rate-limit og en
   session-cookie, der lever syv dage. Et nyt kodeord lukker alle inde fra det
   gamle.
+- Sitets og sidernes koder gemmes også i klartekst, så admin kan slå dem op og
+  dele dem. De vises kun bag admin-login og er ikke med i eksporten, men de
+  ligger i databasen og dermed i backuppen. Brug derfor ikke et kodeord, der
+  gælder andre steder.
 - Admin har eget login, egen cookie og er aldrig omfattet af låsen.
 - Alle sider er `noindex, nofollow`, og `/robots.txt` afviser alt.
 - Artikler fra Genesys escapes fuldt ud, og kun `http`, `https`, `mailto` og
@@ -151,6 +168,7 @@ Taggen `vN` **skal** være pushet – det er den, install-scriptet henter.
 
 | Version | Ændring |
 |---|---|
+| 4 | Sitets kode kan altid ses i admin. Flere web messaging-opsætninger med hver sin region, valgt pr. side. En side kan have sin egen kode, som kun åbner den side, og »Kopiér link« tager link og kode med. Menuen viser kun de sider, gæsten har adgang til. En ugyldig adresse kan ikke længere vælte serveren. |
 | 3 | Login-spærringen, låsens kodeord og søgeloftet kan ikke længere omgås med en opdigtet IP i `X-Forwarded-For`; sikkerhedsloggen viser den rigtige adresse. Opdateringen kontrollerer nu, at en hentet udgave indeholder alle de moduler, serveren kræver. |
 | 2 | Søgningen i vidensbasen har et loft på 30 søgninger i minuttet pr. besøgende, så sitet ikke kan bruges som åben proxy ind i Genesys Knowledge-API'et, mens gaten står åben under en demo. Over loftet får man en dansk besked om at vente et minut; en almindelig demo mærker intet. |
 | 1 | Første udgave: sider (forside, indhold, vidensbase, kontakt, importeret HTML), Web Messaging-snippet, vidensbase fra Genesys Knowledge API, lås med tidsvindue, admin med udseende/Genesys/adgang, import af fremmed side, eksport og import af opsætningen. |

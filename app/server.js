@@ -89,7 +89,24 @@ CREATE TABLE IF NOT EXISTS pages (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS pages_sort ON pages(sort);
+CREATE TABLE IF NOT EXISTS messengers (
+  id TEXT PRIMARY KEY,
+  navn TEXT NOT NULL,
+  env TEXT NOT NULL,
+  deployment_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
 `);
+/* Kolonner, der er kommet til efter v3. CREATE TABLE IF NOT EXISTS roerer ikke
+ * en tabel, der allerede findes - de skal laegges paa her.
+ *   messenger  id i `messengers`; tom = standardopsaetningen
+ *   kode       sidens egen kode, i klartekst; tom = ingen */
+{
+  const findes = new Set(db.prepare('PRAGMA table_info(pages)').all().map((k) => k.name));
+  for (const navn of ['messenger', 'kode']) {
+    if (!findes.has(navn)) db.exec(`ALTER TABLE pages ADD COLUMN ${navn} TEXT NOT NULL DEFAULT ''`);
+  }
+}
 
 const q = {
   getSetting: db.prepare('SELECT value FROM settings WHERE key = ?'),
@@ -104,18 +121,26 @@ const q = {
   insertSession: db.prepare('INSERT INTO sessions(token, kind, admin_id, created_at, expires_at) VALUES(?, ?, ?, ?, ?)'),
   sessionByToken: db.prepare('SELECT * FROM sessions WHERE token = ?'),
   deleteSession: db.prepare('DELETE FROM sessions WHERE token = ?'),
+  deleteGuestSessions: db.prepare("DELETE FROM sessions WHERE kind <> 'admin'"),
   deleteSessionsOfKind: db.prepare('DELETE FROM sessions WHERE kind = ?'),
   sweepSessions: db.prepare('DELETE FROM sessions WHERE expires_at < ?'),
   allPages: db.prepare('SELECT * FROM pages ORDER BY sort, title'),
   pageBySlug: db.prepare('SELECT * FROM pages WHERE slug = ?'),
   pageById: db.prepare('SELECT * FROM pages WHERE id = ?'),
   frontPage: db.prepare('SELECT * FROM pages WHERE forside = 1 LIMIT 1'),
-  insertPage: db.prepare(`INSERT INTO pages(id, slug, title, type, nav, forside, sort, widget, data, html, source_url, created_at, updated_at)
-    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  insertPage: db.prepare(`INSERT INTO pages(id, slug, title, type, nav, forside, sort, widget, data, html, source_url, created_at, updated_at, messenger, kode)
+    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   updatePage: db.prepare(`UPDATE pages SET slug = ?, title = ?, type = ?, nav = ?, forside = ?, sort = ?, widget = ?,
-    data = ?, html = ?, source_url = ?, updated_at = ? WHERE id = ?`),
+    data = ?, html = ?, source_url = ?, updated_at = ?, messenger = ?, kode = ? WHERE id = ?`),
   deletePage: db.prepare('DELETE FROM pages WHERE id = ?'),
   clearFront: db.prepare('UPDATE pages SET forside = 0 WHERE id <> ?'),
+  setFront: db.prepare('UPDATE pages SET forside = 1 WHERE id = ?'),
+  allMessengers: db.prepare('SELECT * FROM messengers ORDER BY lower(navn)'),
+  messengerById: db.prepare('SELECT * FROM messengers WHERE id = ?'),
+  saveMessenger: db.prepare(`INSERT INTO messengers(id, navn, env, deployment_id, created_at) VALUES(?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET navn = excluded.navn, env = excluded.env, deployment_id = excluded.deployment_id`),
+  deleteMessenger: db.prepare('DELETE FROM messengers WHERE id = ?'),
+  releaseMessenger: db.prepare("UPDATE pages SET messenger = '' WHERE messenger = ?"),
 };
 
 const nuIso = () => new Date().toISOString();
@@ -154,6 +179,9 @@ const INDSTILLINGER = {
   gate_enabled: { maks: 1, dflt: '0' },
   gate_salt: { maks: 64, dflt: '', hemmelig: true },
   gate_hash: { maks: 200, dflt: '', hemmelig: true },
+  /* Sitets kode i klartekst, saa admin kan slaa den op. Den er `hemmelig`, saa
+   * den ikke ryger med i eksporten; admin faar den via laasTilAdmin(). */
+  gate_kodeord: { maks: 200, dflt: '', hemmelig: true },
   gate_aaben_til: { maks: 20, dflt: '0' },
   gate_besked: { maks: 300, dflt: 'Siden er lukket lige nu. Skriv kodeordet for at komme ind.' },
   logo_ver: { maks: 20, dflt: '0' },
@@ -172,6 +200,9 @@ function alleIndstillinger() {
  * Hemmeligheder returneres ALDRIG (RUNE-ERFARINGER §6b) - kun et flag om, at
  * de er sat. Ellers kan en gemt kodeord-hash og en OAuth-hemmelighed laeses ud
  * af den browser, der tilfaeldigvis staar aaben paa admin-siden.
+ *
+ * Den ene undtagelse er demo-koderne (sitets og sidernes): de skal deles med
+ * gaester, saa admin skal kunne laese dem. Se laasTilAdmin().
  */
 function indstillingerTilAdmin() {
   const alle = alleIndstillinger();
@@ -258,7 +289,7 @@ function saaFoerstegang() {
   ];
   for (const s of nyeSider) {
     q.insertPage.run(nyId(), s.slug, s.title, s.type, s.nav, s.forside || 0, s.sort, 1,
-      JSON.stringify(s.data || {}), null, null, nu, nu);
+      JSON.stringify(s.data || {}), null, null, nu, nu, '', '');
   }
   log(`[start] ${nyeSider.length} sider oprettet`);
 }
@@ -279,6 +310,11 @@ function sammenlign(a, b) {
   const y = Buffer.from(String(b), 'hex');
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
+/** Sammenlign to koder i klartekst uden at afsloere laengde eller faelles start. */
+function sammeKode(a, b) {
+  const h = (t) => crypto.createHash('sha256').update(String(t)).digest();
+  return crypto.timingSafeEqual(h(a), h(b));
+}
 function laesCookies(req) {
   const ud = {};
   (req.headers.cookie || '').split(';').forEach((p) => {
@@ -291,16 +327,22 @@ function sikkerForbindelse(req) {
   const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
   return proto ? proto === 'https' : Boolean(req.socket.encrypted);
 }
+/* Tre slags sessioner: 'admin', 'site' (hele sitet) og 'side:<id>' (én side).
+ * Sidens har sin egen cookie, saa en gaest kan have adgang til flere sider. */
+function cookieNavn(kind) {
+  if (kind === 'admin') return 'gds_admin';
+  return kind.startsWith('side:') ? `gds_side_${kind.slice(5)}` : 'gds_site';
+}
 function saetSession(res, req, kind, adminId, dage) {
   const token = crypto.randomBytes(32).toString('hex');
   q.insertSession.run(token, kind, adminId, nuIso(), new Date(Date.now() + dage * 864e5).toISOString());
-  const navn = kind === 'admin' ? 'gds_admin' : 'gds_site';
+  const navn = cookieNavn(kind);
   res.setHeader('Set-Cookie', [`${navn}=${token}`, 'HttpOnly', 'Path=/', 'SameSite=Lax',
     `Max-Age=${dage * 86400}`].concat(sikkerForbindelse(req) ? ['Secure'] : []).join('; '));
   return token;
 }
 function sessionFra(req, kind) {
-  const token = laesCookies(req)[kind === 'admin' ? 'gds_admin' : 'gds_site'];
+  const token = laesCookies(req)[cookieNavn(kind)];
   if (!token || !/^[0-9a-f]{64}$/.test(token)) return null;
   const s = q.sessionByToken.get(token);
   if (!s || s.kind !== kind) return null;
@@ -387,6 +429,31 @@ function laasOk(req) {
   return Boolean(sessionFra(req, 'site'));
 }
 
+/**
+ * Maa denne gaest se denne side?
+ *
+ * En side med sin EGEN kode er altid lukket - ogsaa naar sitets laas er slaaet
+ * fra eller staar i et aabent vindue. Ellers ville en demo for én kunde aabne
+ * den side, en anden kunde har faaet. Sitets kode aabner alt.
+ */
+function sideAdgang(req, side) {
+  if (sessionFra(req, 'site')) return true;
+  if (side.kode) return Boolean(sessionFra(req, `side:${side.id}`));
+  return !laaseStatus().laast;
+}
+
+/** Passer koden til sitets laas? */
+function erSitetsKode(givet) {
+  const salt = indstilling('gate_salt');
+  const hash = indstilling('gate_hash');
+  return Boolean(salt && hash && sammenlign(hashKodeord(givet, salt), hash));
+}
+
+/** Laasens tilstand MED koden i klartekst. Kun til svar bag admin-login. */
+function laasTilAdmin() {
+  return Object.assign(laaseStatus(), { kodeord: indstilling('gate_kodeord') });
+}
+
 /* -------------------------------------------------------------- http-hjaelpere */
 
 function sendJson(res, kode, obj) {
@@ -459,22 +526,44 @@ function sideRaekke(r) {
     id: r.id, slug: r.slug, title: r.title, type: r.type,
     nav: !!r.nav, forside: !!r.forside, sort: r.sort, widget: !!r.widget,
     data, html: r.html, source_url: r.source_url,
+    messenger: r.messenger, kode: r.kode,
     created_at: r.created_at, updated_at: r.updated_at,
   };
 }
 
 function alleSider() { return q.allPages.all().map(sideRaekke); }
 
+/** De ekstra web messaging-opsaetninger. Domaenet udledes af regionen. */
+function alleMessengers() {
+  return q.allMessengers.all().map((m) => ({
+    id: m.id, navn: m.navn, env: m.env, deployment_id: m.deployment_id,
+    domaene: genesysModul.region(m.env).domaene,
+  }));
+}
+
+/** Rens en opsaetning fra admin eller en fil. Kaster med en dansk besked. */
+function tjekMessenger(raa) {
+  const navn = String(raa.navn || '').trim().slice(0, 60);
+  const env = String(raa.env || '').trim();
+  const dep = String(raa.deployment_id || '').trim();
+  if (!navn) throw new Error('Giv opsætningen et navn');
+  if (!genesysModul.REGIONER.some((r) => r.env === env)) throw new Error('Vælg en region');
+  if (!/^[0-9a-fA-F-]{20,60}$/.test(dep)) throw new Error('Deployment-id’et skal ligne 00000000-0000-0000-0000-000000000000');
+  return { navn, env, deployment_id: dep };
+}
+
 /** Konteksten, alle skabelonerne tegner ud fra. */
 function sideKontekst(req, side) {
   const indst = alleIndstillinger();
   return {
     indst,
-    sider: alleSider(),
+    /* Menuen viser kun det, gaesten maa se - ellers laeser en kunde navnene
+     * paa de andre kunders sider. */
+    sider: alleSider().filter((s) => sideAdgang(req, s)),
     sti: new URL(req.url, 'http://x').pathname,
     version: APP_VERSION,
     logoVer: indstilling('logo_ver', '0'),
-    widget: (side ? side.widget : true) ? sider.widgetSnippet(indst) : '',
+    widget: sider.sideWidget(side, indst, alleMessengers()),
   };
 }
 
@@ -512,7 +601,9 @@ async function kbTilSide(side) {
 
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
-  const p = decodeURIComponent(u.pathname);
+  /* En skaev %-kode (»/%E0«) kaster her. Uden for try ville den vaelte serveren. */
+  let p;
+  try { p = decodeURIComponent(u.pathname); } catch { return fejl(res, 400, 'Ugyldig adresse'); }
   try {
     if (p.startsWith('/api/admin')) return await adminApi(req, res, u, p);
     if (p.startsWith('/api/kb')) return await kbApi(req, res, u, p);
@@ -529,6 +620,22 @@ const server = http.createServer(async (req, res) => {
 });
 
 /* ------------------------------------------------------------------ demo-sitet */
+
+/**
+ * Find siden bag en sti. Forsiden er den, der er markeret som forside; alt andet
+ * slaas op paa sin slug. Er stien laengere, hoerer resten til sidens egne
+ * undersider (artikel/kategori i en vidensbase).
+ */
+function findSide(p) {
+  const dele = p.split('/').filter(Boolean);
+  if (!dele.length) return { raekke: q.frontPage.get() || q.allPages.all()[0] || null, rest: [], dele };
+  const raekke = q.pageBySlug.get(dele[0]);
+  if (raekke) return { raekke, rest: dele.slice(1), dele };
+  /* Undersider under forsiden: /artikel/<id>/… naar forsiden ER vidensbasen. */
+  const forside = q.frontPage.get();
+  if (forside && (dele[0] === 'artikel' || dele[0] === 'kategori')) return { raekke: forside, rest: dele, dele };
+  return { raekke: null, rest: [], dele };
+}
 
 async function siteRute(req, res, u, p) {
   /* Statiske filer og laasesiden ligger FOER laasen: uden css kan laasesiden
@@ -547,7 +654,9 @@ async function siteRute(req, res, u, p) {
     return sendHtml(res, 200, sider.tegnLaas(sideKontekst(req, null), { naeste: u.searchParams.get('naeste') || '/' }));
   }
 
-  if (!laasOk(req)) {
+  const { raekke, rest, dele } = findSide(p);
+
+  if (raekke ? !sideAdgang(req, sideRaekke(raekke)) : !laasOk(req)) {
     /* 200 og ikke 401: laasesiden ER svaret paa forespoergslen, ikke en
      * http-udfordring. Med 401 skriver browseren en fejl i konsollen, og
      * overvaagning og proxyer taeller et lukket demo-site som nedbrud. Den
@@ -557,23 +666,6 @@ async function siteRute(req, res, u, p) {
 
   if (req.method !== 'GET' && req.method !== 'HEAD') return fejl(res, 405, 'Metoden er ikke tilladt');
 
-  /* Find siden. Forsiden er den, der er markeret som forside; alt andet slaas
-   * op paa sin slug. Er stien laengere, hoerer resten til sidens egne
-   * undersider (artikel/kategori i en vidensbase). */
-  const dele = p.split('/').filter(Boolean);
-  let raekke = null;
-  let rest = [];
-  if (!dele.length) {
-    raekke = q.frontPage.get() || q.allPages.all()[0];
-  } else {
-    raekke = q.pageBySlug.get(dele[0]);
-    rest = dele.slice(1);
-    if (!raekke) {
-      /* Undersider under forsiden: /artikel/<id>/… naar forsiden ER vidensbasen. */
-      const forside = q.frontPage.get();
-      if (forside && (dele[0] === 'artikel' || dele[0] === 'kategori')) { raekke = forside; rest = dele; }
-    }
-  }
   if (!raekke) return sendHtml(res, 404, sider.tegnFejl(sideKontekst(req, null), 404, `Der er ingen side på /${dele.join('/')}`));
 
   const side = sideRaekke(raekke);
@@ -642,17 +734,35 @@ async function laasLogin(req, res) {
     log(`[sikkerhed] laas-spaerret ip=${ip(req)}`);
     return sendHtml(res, 429, sider.tegnLaas(ctx, { fejl: 'For mange forsøg. Prøv igen om et kvarter.', naeste: tryg }));
   }
-  const salt = indstilling('gate_salt');
-  const hash = indstilling('gate_hash');
-  const givet = String(felter.get('kodeord') || '');
-  if (!salt || !hash || !sammenlign(hashKodeord(givet, salt), hash)) {
-    notérForsoeg(noegle);
-    log(`[sikkerhed] laas-fejl ip=${ip(req)}`);
-    return sendHtml(res, 401, sider.tegnLaas(ctx, { fejl: 'Forkert kodeord.', naeste: tryg }));
+  const givet = String(felter.get('kodeord') || '').trim();
+  const videre = (sti) => { res.writeHead(303, { Location: sti }); res.end(); };
+
+  if (givet && erSitetsKode(givet)) {
+    /* Koder sat foer v4 findes kun som hash. Her er den i klartekst og bevist
+     * rigtig, saa nu kan admin ogsaa se den. */
+    if (!indstilling('gate_kodeord')) saetIndstilling('gate_kodeord', givet);
+    saetSession(res, req, 'site', null, SITE_SESSION_DAGE);
+    return videre(tryg);
   }
-  saetSession(res, req, 'site', null, SITE_SESSION_DAGE);
-  res.writeHead(303, { Location: tryg });
-  res.end();
+
+  /* En sides egen kode. Den side, gaesten er paa vej til, proeves foerst; ellers
+   * foerer koden hen til sin side, saa det er nok at have faaet sitets adresse. */
+  const { raekke: maal } = findSide(stiAf(tryg));
+  const medKode = alleSider().filter((s) => s.kode && givet && sammeKode(s.kode, givet));
+  const side = medKode.find((s) => maal && s.id === maal.id) || medKode[0];
+  if (side) {
+    saetSession(res, req, `side:${side.id}`, null, SITE_SESSION_DAGE);
+    return videre(maal && maal.id === side.id ? tryg : (side.forside ? '/' : `/${side.slug}`));
+  }
+
+  notérForsoeg(noegle);
+  log(`[sikkerhed] laas-fejl ip=${ip(req)}`);
+  return sendHtml(res, 401, sider.tegnLaas(ctx, { fejl: 'Forkert kodeord.', naeste: tryg }));
+}
+
+/** Stien i en adresse som serveren selv laeser den. En skaev %-kode er ingen side. */
+function stiAf(adresse) {
+  try { return decodeURIComponent(new URL(adresse, 'http://x').pathname); } catch { return '/'; }
 }
 
 /* ----------------------------------------------------------- vidensbase-api */
@@ -660,7 +770,10 @@ async function laasLogin(req, res) {
 /** Sitets eget kb-api. Bag laasen - ellers kan vidensbasen laeses ud af et
  *  lukket site uden kodeord. */
 async function kbApi(req, res, u, p) {
-  if (!laasOk(req)) return fejl(res, 401, 'Siden er låst');
+  /* En gaest med koden til en vidensbase-side skal ogsaa kunne soege paa den. */
+  const maaSoege = laasOk(req)
+    || alleSider().some((s) => s.type === 'vidensbase' && s.kode && sideAdgang(req, s));
+  if (!maaSoege) return fejl(res, 401, 'Siden er låst');
   if (req.method !== 'GET') return fejl(res, 405, 'Metoden er ikke tilladt');
   if (p === '/api/kb/soeg') {
     if (soegningOverLoft(`kbsoeg:${ip(req)}`)) {
@@ -750,7 +863,8 @@ async function adminApi(req, res, u, p) {
       sidetyper: Object.entries(sider.TYPER).map(([id, t]) => ({ id, navn: t.navn })),
       regioner: genesys.REGIONER,
       genesys: genesys.status(),
-      laas: laaseStatus(),
+      laas: laasTilAdmin(),
+      messengers: alleMessengers(),
       version: APP_VERSION,
     });
   }
@@ -791,8 +905,27 @@ async function adminApi(req, res, u, p) {
     if (req.method === 'DELETE') {
       if (raekke.forside) return fejl(res, 400, 'Forsiden kan ikke slettes. Gør en anden side til forside først.');
       q.deletePage.run(id);
+      q.deleteSessionsOfKind.run(`side:${id}`);
       return sendJson(res, 200, { ok: true });
     }
+  }
+
+  /* ---- web messaging-opsaetninger ---- */
+  if (sti === '/messengers' && req.method === 'POST') {
+    const krop = await laesJson(req);
+    const id = String(krop.id || '');
+    if (id && !q.messengerById.get(id)) return fejl(res, 404, 'Opsætningen findes ikke');
+    let m;
+    try { m = tjekMessenger(krop); } catch (e) { return fejl(res, 400, e.message); }
+    q.saveMessenger.run(id || nyId(), m.navn, m.env, m.deployment_id, nuIso());
+    return sendJson(res, 200, { ok: true, messengers: alleMessengers() });
+  }
+  if (sti.startsWith('/messengers/') && req.method === 'DELETE') {
+    const id = sti.slice('/messengers/'.length);
+    /* Siderne, der brugte den, gaar tilbage til standard. */
+    q.releaseMessenger.run(id);
+    q.deleteMessenger.run(id);
+    return sendJson(res, 200, { ok: true });
   }
 
   /* ---- import ---- */
@@ -816,6 +949,8 @@ async function adminApi(req, res, u, p) {
       type: 'html',
       nav: krop.nav !== undefined ? krop.nav : false,
       widget: krop.widget !== undefined ? krop.widget : true,
+      messenger: krop.messenger,
+      kode: krop.kode,
       html,
       source_url: kilde || null,
     });
@@ -837,13 +972,21 @@ async function adminApi(req, res, u, p) {
   if (sti === '/laas' && req.method === 'PATCH') {
     const krop = await laesJson(req);
     if (krop.kodeord !== undefined && krop.kodeord !== '') {
-      const kode = String(krop.kodeord);
+      const kode = String(krop.kodeord).trim();
       if (kode.length < 4) return fejl(res, 400, 'Kodeordet skal være mindst 4 tegn');
-      const salt = crypto.randomBytes(16).toString('hex');
-      saetIndstilling('gate_salt', salt);
-      saetIndstilling('gate_hash', hashKodeord(kode, salt));
-      /* Et nyt kodeord lukker alle, der er inde paa det gamle. */
-      q.deleteSessionsOfKind.run('site');
+      if (kode.length > 200) return fejl(res, 400, 'Kodeordet må højst være 200 tegn');
+      if (alleSider().some((s) => s.kode && sammeKode(s.kode, kode))) {
+        return fejl(res, 400, 'Koden bruges allerede til en enkelt side. Sitets kode åbner alt, så de skal være forskellige.');
+      }
+      /* Den samme kode igen er ikke et skift - saa skal ingen gaester ud. */
+      if (!erSitetsKode(kode)) {
+        const salt = crypto.randomBytes(16).toString('hex');
+        saetIndstilling('gate_salt', salt);
+        saetIndstilling('gate_hash', hashKodeord(kode, salt));
+        /* Et nyt kodeord lukker alle, der er inde paa det gamle. */
+        q.deleteSessionsOfKind.run('site');
+      }
+      saetIndstilling('gate_kodeord', kode);
     }
     if (krop.taendt !== undefined) {
       if (krop.taendt && !indstilling('gate_hash')) return fejl(res, 400, 'Sæt et kodeord først');
@@ -855,8 +998,8 @@ async function adminApi(req, res, u, p) {
       saetIndstilling('gate_aaben_til', String(t > 0 ? Date.now() + t * 3600e3 : 0));
     }
     if (krop.besked !== undefined) saetIndstilling('gate_besked', String(krop.besked).slice(0, 300));
-    if (krop.lukSessioner) q.deleteSessionsOfKind.run('site');
-    return sendJson(res, 200, { ok: true, laas: laaseStatus() });
+    if (krop.lukSessioner) q.deleteGuestSessions.run();
+    return sendJson(res, 200, { ok: true, laas: laasTilAdmin() });
   }
 
   /* ---- konto ---- */
@@ -874,7 +1017,10 @@ async function adminApi(req, res, u, p) {
 
   /* ---- eksport og import af hele opsaetningen ---- */
   if (sti === '/eksport' && req.method === 'GET') {
-    const ud = { version: APP_VERSION, tid: nuIso(), indstillinger: {}, sider: alleSider() };
+    const ud = { version: APP_VERSION, tid: nuIso(), indstillinger: {}, messengers: alleMessengers() };
+    /* Sidernes koder er hemmeligheder som sitets. `kode_sat` fortaeller
+     * indlaesningen, at siden skal have en ny - ellers stod den pludselig aaben. */
+    ud.sider = alleSider().map(({ kode, ...s }) => Object.assign(s, { kode_sat: Boolean(kode) }));
     for (const [navn, def] of Object.entries(INDSTILLINGER)) {
       if (def.hemmelig) continue;   /* hemmeligheder foelger ALDRIG med en eksport */
       ud.indstillinger[navn] = indstilling(navn, def.dflt);
@@ -896,15 +1042,30 @@ async function adminApi(req, res, u, p) {
       saetIndstilling(navn, String(vaerdi).slice(0, def.maks));
       n += 1;
     }
+    if (Array.isArray(krop.messengers)) {
+      db.exec('DELETE FROM messengers');
+      for (const raa of krop.messengers) {
+        try {
+          const m = tjekMessenger(raa || {});
+          q.saveMessenger.run(/^[0-9a-f]{18}$/.test(raa.id) ? raa.id : nyId(), m.navn, m.env, m.deployment_id, nuIso());
+        } catch (e) { log(`[import] sprang en web messaging-opsætning over: ${e.message}`); }
+      }
+      db.exec("UPDATE pages SET messenger = '' WHERE messenger NOT IN (SELECT id FROM messengers)");
+    }
     let sideAntal = 0;
     if (Array.isArray(krop.sider) && krop.sider.length) {
+      const gamleKoder = new Map(alleSider().map((s) => [s.id, s.kode]));
       db.exec('DELETE FROM pages');
       for (const s of krop.sider) {
         const nu = nuIso();
-        q.insertPage.run(s.id || nyId(), String(s.slug || `side-${sideAntal}`), String(s.title || 'Side'),
+        /* Id'et bliver til et cookienavn, saa det skal ligne et af vores egne. */
+        const id = /^[0-9a-f]{18}$/.test(s.id) ? s.id : nyId();
+        const messenger = q.messengerById.get(String(s.messenger || '')) ? s.messenger : '';
+        const kode = gamleKoder.get(id) || (s.kode_sat ? crypto.randomBytes(4).toString('hex') : '');
+        q.insertPage.run(id, String(s.slug || `side-${sideAntal}`), String(s.title || 'Side'),
           sider.TYPER[s.type] ? s.type : 'indhold', s.nav ? 1 : 0, s.forside ? 1 : 0,
           Number(s.sort) || 0, s.widget === false ? 0 : 1,
-          JSON.stringify(s.data || {}), s.html || null, s.source_url || null, nu, nu);
+          JSON.stringify(s.data || {}), s.html || null, s.source_url || null, nu, nu, messenger, kode);
         sideAntal += 1;
       }
     }
@@ -942,16 +1103,24 @@ function gemSide(res, gammel, krop) {
   const sort = krop.sort !== undefined ? Number(krop.sort) || 0 : (gammel ? gammel.sort : q.allPages.all().length);
   const widget = krop.widget !== undefined ? (krop.widget ? 1 : 0) : (gammel ? gammel.widget : 1);
   const kilde = krop.source_url !== undefined ? (krop.source_url || null) : (gammel ? gammel.source_url : null);
+  const messenger = krop.messenger !== undefined ? String(krop.messenger || '') : (gammel ? gammel.messenger : '');
+  if (messenger && !q.messengerById.get(messenger)) return fejl(res, 400, 'Web messaging-opsætningen findes ikke længere. Vælg en anden.');
+  const kode = krop.kode !== undefined ? String(krop.kode || '').trim() : (gammel ? gammel.kode : '');
+  if (kode && (kode.length < 4 || kode.length > 60)) return fejl(res, 400, 'Sidens kode skal være 4-60 tegn');
+  /* Sitets kode aabner ALT. Var de ens, fik kunden hele sitet med. */
+  if (kode && erSitetsKode(kode)) return fejl(res, 400, 'Sidens kode må ikke være den samme som sitets – den åbner hele sitet.');
   const nu = nuIso();
   const id = gammel ? gammel.id : nyId();
 
-  if (gammel) q.updatePage.run(slug, titel, type, nav, forside, sort, widget, dataJson, html, kilde, nu, id);
-  else q.insertPage.run(id, slug, titel, type, nav, forside, sort, widget, dataJson, html, kilde, nu, nu);
+  if (gammel) q.updatePage.run(slug, titel, type, nav, forside, sort, widget, dataJson, html, kilde, nu, messenger, kode, id);
+  else q.insertPage.run(id, slug, titel, type, nav, forside, sort, widget, dataJson, html, kilde, nu, nu, messenger, kode);
+  /* Skiftes koden, skal den gamle ikke blive ved med at virke i syv dage. */
+  if (gammel && gammel.kode !== kode) q.deleteSessionsOfKind.run(`side:${id}`);
 
   /* Der er ÉN forside. Saettes en ny, mister den gamle sin markering - ellers
    * ville / vaelge tilfaeldigt mellem to. */
   if (forside) q.clearFront.run(id);
-  else if (!q.frontPage.get()) q.updatePage.run(slug, titel, type, nav, 1, sort, widget, dataJson, html, kilde, nu, id);
+  else if (!q.frontPage.get()) q.setFront.run(id);
 
   return sendJson(res, 200, { ok: true, side: sideRaekke(q.pageById.get(id)) });
 }

@@ -28,7 +28,7 @@ function tegnGenesys() {
 </header>
 
 <form class="kort" data-form="widget">
-  <h2>Web messaging</h2>
+  <h2>Web messaging · standard</h2>
   <div class="gitter to">
     <label>Region<select name="genesys_env">
       ${regioner.map((r) => `<option value="${esc(r.env)}"${r.env === i.genesys_env ? ' selected' : ''}>${esc(r.navn)} · ${esc(r.env)}</option>`).join('')}
@@ -37,6 +37,7 @@ function tegnGenesys() {
       <span class="hint">Findes i Genesys Cloud under Admin → Messenger Deployments.</span></label>
   </div>
   <label class="afkryds"><input type="checkbox" name="genesys_widget" ${i.genesys_widget === '1' ? 'checked' : ''}> Læg widget’en på sitet</label>
+  <p class="daemp lille">Gælder alle sider, der ikke har valgt en anden opsætning herunder.</p>
   <button class="knap" type="submit">Gem</button>
   ${i.genesys_deployment_id ? `
   <details class="snippet">
@@ -49,9 +50,11 @@ function tegnGenesys() {
   </details>` : ''}
 </form>
 
+${tegnMessengers(regioner)}
+
 <form class="kort" data-form="api">
   <h2>API-adgang til vidensbasen</h2>
-  <p class="daemp">Opret en OAuth-klient i Genesys Cloud med <strong>Client Credentials</strong> og en rolle, der har <span class="mono">knowledge:document:view</span> og <span class="mono">knowledge:knowledgebase:view</span>.</p>
+  <p class="daemp">Opret en OAuth-klient i Genesys Cloud med <strong>Client Credentials</strong> og en rolle, der har <span class="mono">knowledge:document:view</span>, <span class="mono">knowledge:knowledgebase:view</span> og <span class="mono">knowledge:category:view</span>.</p>
   <div class="gitter to">
     <label>Client ID<input class="mono" name="genesys_client_id" value="${esc(i.genesys_client_id || '')}" maxlength="80"></label>
     <label>Client Secret<input class="mono" name="genesys_client_secret" type="password" placeholder="${i.genesys_secret_sat ? '•••••••• (gemt – lad stå for at beholde)' : 'ikke sat'}" maxlength="200">
@@ -86,6 +89,86 @@ function tegnGenesys() {
   <button class="knap knap-linje" type="button" data-handling="gemKbTal">Gem</button>
 </section>`;
 }
+
+/**
+ * De ekstra opsaetninger.
+ *
+ * Hver har sin egen region og roerer IKKE api-adressen - en kundes org kan ligge
+ * et andet sted end den, vidensbasen hentes fra.
+ */
+function tegnMessengers(regioner) {
+  const liste = (S.data && S.data.messengers) || [];
+  const sider = (S.data && S.data.sider) || [];
+  const r = S.messenger;
+  return `
+<section class="kort">
+  <div class="korthoved">
+    <h2>Flere web messaging-opsætninger</h2>
+    ${r ? '' : '<button class="knap knap-linje" type="button" data-handling="nyMessenger">Tilføj opsætning</button>'}
+  </div>
+  <p class="daemp">Til en kundes løsning eller en test ved siden af din egen. Vælg opsætningen på den enkelte side under <button class="link" type="button" data-gaa="sider">Sider</button>.</p>
+  ${liste.length ? `<ul class="valgliste">${liste.map((m) => {
+    const brugt = sider.filter((s) => s.widget && s.messenger === m.id);
+    return `<li class="messenger">
+      <div><strong>${esc(m.navn)}</strong> <span class="daemp">${esc(m.env)}</span><br>
+        <span class="mono lille">${esc(m.deployment_id)}</span><br>
+        <span class="daemp lille">${brugt.length ? `Bruges på: ${brugt.map((s) => esc(s.title)).join(', ')}` : 'Bruges ikke på nogen side endnu'}</span></div>
+      <div class="knapraekke">
+        <button class="knap knap-tekst" type="button" data-handling="retMessenger" data-id="${esc(m.id)}">Ret</button>
+        <button class="knap knap-tekst" type="button" data-handling="sletMessenger" data-id="${esc(m.id)}">Slet</button>
+      </div></li>`;
+  }).join('')}</ul>` : ''}
+  ${r ? `<form data-form="messenger" class="${liste.length ? 'skillelinje' : ''}">
+    <div class="gitter tre">
+      <label>Navn<input name="navn" value="${esc(r.navn)}" maxlength="60" placeholder="fx Kunde A – test" required></label>
+      <label>Region<select name="env">
+        ${regioner.map((x) => `<option value="${esc(x.env)}"${x.env === r.env ? ' selected' : ''}>${esc(x.navn)} · ${esc(x.env)}</option>`).join('')}
+      </select></label>
+      <label>Deployment-id<input class="mono" name="deployment_id" value="${esc(r.deployment_id)}" maxlength="60" placeholder="00000000-0000-0000-0000-000000000000" required></label>
+    </div>
+    <p class="hint">Er deploymentet begrænset til bestemte domæner i Genesys Cloud, skal <span class="mono">${esc(location.hostname)}</span> stå på listen – ellers starter chatten ikke.</p>
+    <div class="knapraekke">
+      <button class="knap" type="submit">Gem opsætningen</button>
+      <button class="knap knap-tekst" type="button" data-handling="lukMessenger">Annullér</button>
+    </div>
+  </form>` : ''}
+</section>`;
+}
+
+HANDLINGER.nyMessenger = () => {
+  S.messenger = { id: '', navn: '', env: indst().genesys_env || 'prod-euc1', deployment_id: '' };
+  tegn();
+  const felt = $('[data-form="messenger"] [name="navn"]');
+  if (felt) felt.focus();
+};
+HANDLINGER.retMessenger = (el) => {
+  const m = ((S.data && S.data.messengers) || []).find((x) => x.id === el.dataset.id);
+  if (m) { S.messenger = Object.assign({}, m); tegn(); }
+};
+HANDLINGER.lukMessenger = () => { S.messenger = null; tegn(); };
+
+FORMER.messenger = async (felter) => {
+  const svar = await proev(() => api('/messengers', {
+    metode: 'POST', krop: Object.assign({ id: S.messenger && S.messenger.id }, felter),
+  }), 'Opsætningen er gemt');
+  if (!svar) return;
+  S.data.messengers = svar.messengers;
+  S.messenger = null;
+  tegn();
+};
+
+HANDLINGER.sletMessenger = async (el) => {
+  const m = ((S.data && S.data.messengers) || []).find((x) => x.id === el.dataset.id);
+  if (!m) return;
+  const brugt = ((S.data && S.data.sider) || []).filter((s) => s.messenger === m.id);
+  const ekstra = brugt.length ? `\n\nDisse sider går tilbage til standard: ${brugt.map((s) => s.title).join(', ')}` : '';
+  if (!window.confirm(`Slet »${m.navn}«?${ekstra}`)) return;
+  const svar = await proev(() => api(`/messengers/${m.id}`, { metode: 'DELETE' }), 'Opsætningen er slettet');
+  if (!svar) return;
+  if (S.messenger && S.messenger.id === m.id) S.messenger = null;
+  await proev(async () => { await hentData(); });
+  tegn();
+};
 
 FORMER.widget = async (felter) => {
   const svar = await proev(() => api('/indstillinger', {
