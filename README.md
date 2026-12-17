@@ -168,6 +168,7 @@ Taggen `vN` **skal** være pushet – det er den, install-scriptet henter.
 
 | Version | Ændring |
 |---|---|
+| 5 | Importerede sider med lazy-loadede billeder (`data-src`, `data-srcset`, `data-original-src` m.fl., fx facitbank.dk) får deres billeder igen: adresserne gøres absolutte ligesom `src`. En srcset med komma inde i en adresse (`?rxy=0.5,0.4`) deles ikke længere forkert. Allerede importerede sider skal importeres igen. |
 | 4 | Sitets kode kan altid ses i admin. Flere web messaging-opsætninger med hver sin region, valgt pr. side. En side kan have sin egen kode, som kun åbner den side, og »Kopiér link« tager link og kode med. Menuen viser kun de sider, gæsten har adgang til. En ugyldig adresse kan ikke længere vælte serveren. |
 | 3 | Login-spærringen, låsens kodeord og søgeloftet kan ikke længere omgås med en opdigtet IP i `X-Forwarded-For`; sikkerhedsloggen viser den rigtige adresse. Opdateringen kontrollerer nu, at en hentet udgave indeholder alle de moduler, serveren kræver. |
 | 2 | Søgningen i vidensbasen har et loft på 30 søgninger i minuttet pr. besøgende, så sitet ikke kan bruges som åben proxy ind i Genesys Knowledge-API'et, mens gaten står åben under en demo. Over loftet får man en dansk besked om at vente et minut; en almindelig demo mærker intet. |

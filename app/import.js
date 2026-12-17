@@ -63,18 +63,55 @@ function absolutiser(html, kilde) {
     if (!s || /^(https?:|data:|blob:|mailto:|tel:|#|javascript:)/i.test(s)) return s;
     try { return new URL(s, base).toString(); } catch { return s; }
   };
+  /* Et data-attribut kan rumme hvad som helst (»true«, json): kun noget, der
+   * ligner en adresse - en sti eller et filnavn uden mellemrum - roeres. */
+  const ligner = (v) => {
+    const s = String(v || '').trim();
+    return !!s && !/[\s{}[\]<>]/.test(s) && (s.includes('/') || /\.[a-z0-9]{2,5}(?:[?#]|$)/i.test(s));
+  };
   let ud = html;
-  ud = ud.replace(/(<(?:script|img|source|iframe|video|audio|embed)\b[^>]*?\ssrc=)(["'])(.*?)\2/gi,
+  ud = ud.replace(/(<(?:script|img|source|iframe|video|audio|embed|input|track)\b[^>]*?\ssrc=)(["'])(.*?)\2/gi,
     (m, a, k, v) => a + k + abs(v) + k);
+  ud = ud.replace(/(<video\b[^>]*?\sposter=)(["'])(.*?)\2/gi, (m, a, k, v) => a + k + abs(v) + k);
   ud = ud.replace(/(<link\b[^>]*?\shref=)(["'])(.*?)\2/gi, (m, a, k, v) => a + k + abs(v) + k);
-  ud = ud.replace(/(\ssrcset=)(["'])(.*?)\2/gi, (m, a, k, v) => a + k
-    + v.split(',').map((d) => {
-      const dele = d.trim().split(/\s+/);
-      dele[0] = abs(dele[0]);
-      return dele.join(' ');
-    }).join(', ') + k);
+  /* Lazy-loading (lazysizes, lozad, Umbraco m.fl.): adressen staar i et data-
+   * attribut, som et script flytter over i src/srcset EFTER indlaesning. Bliver
+   * det staaende relativt, peger billedet ind i demoen og kommer aldrig. */
+  ud = ud.replace(/(\sdata-[\w-]*?(?:src|bg|background|poster|image)=)(["'])(.*?)\2/gi,
+    (m, a, k, v) => (ligner(v) ? a + k + abs(v) + k : m));
+  ud = ud.replace(/(\s(?:data-[\w-]*?)?srcset=)(["'])(.*?)\2/gi, (m, a, k, v) => a + k + srcset(v, abs) + k);
   ud = ud.replace(/url\((['"]?)([^)'"]+)\1\)/gi, (m, k, v) => `url(${k}${abs(v)}${k})`);
   return ud;
+}
+
+/**
+ * En srcset, kandidat for kandidat - efter HTML-specens regler.
+ *
+ * En adresse maa godt indeholde komma (facitbank.dk: `?rxy=0.526,0.467&…`), saa
+ * man kan ikke bare splitte paa »,«. Adressen er en stribe tegn uden
+ * mellemrum; derefter kommer beskrivelsen (`480w`, `2x`) frem til naeste komma.
+ */
+function srcset(v, abs) {
+  const ud = [];
+  let i = 0;
+  while (i < v.length) {
+    while (i < v.length && /[\s,]/.test(v[i])) i++;
+    if (i >= v.length) break;
+    let j = i;
+    while (j < v.length && !/\s/.test(v[j])) j++;
+    let adr = v.slice(i, j);
+    let beskr = '';
+    if (adr.endsWith(',')) adr = adr.replace(/,+$/, '');
+    else {
+      let k = j;
+      while (k < v.length && v[k] !== ',') k++;
+      beskr = v.slice(j, k).trim();
+      j = k;
+    }
+    ud.push(beskr ? `${abs(adr)} ${beskr}` : abs(adr));
+    i = j;
+  }
+  return ud.join(', ');
 }
 
 /**
@@ -91,4 +128,4 @@ function fjernGenesys(html) {
 }
 
 
-module.exports = { hentSide, absolutiser, fjernGenesys };
+module.exports = { hentSide, absolutiser, fjernGenesys, srcset };

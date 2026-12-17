@@ -77,3 +77,29 @@ test('hentSide afviser alt andet end http og https', async () => {
   await assert.rejects(() => imp.hentSide('file:///etc/passwd'), /Kun http og https/);
   await assert.rejects(() => imp.hentSide('ikke en adresse'), /Ugyldig adresse/);
 });
+
+test('lazy-loading: data-src, data-srcset og data-original-src bliver absolutte', () => {
+  const html = imp.absolutiser(
+    '<img data-src="/media/a.jpg?w=1" src="data:image/svg+xml;base64,AA"><source data-srcset="/b.jpg 1x, /c.jpg 2x"><img data-original-src="/logo.svg">',
+    KILDE);
+  assert.ok(html.includes('data-src="http://80.209.89.190/media/a.jpg?w=1"'));
+  assert.ok(html.includes('data-srcset="http://80.209.89.190/b.jpg 1x, http://80.209.89.190/c.jpg 2x"'));
+  assert.ok(html.includes('data-original-src="http://80.209.89.190/logo.svg"'));
+  assert.ok(html.includes('src="data:image/svg+xml;base64,AA"'), 'pladsholderen roeres ikke');
+});
+
+test('data-attributter, der ikke er adresser, roeres ikke', () => {
+  const html = imp.absolutiser('<div data-image="true" data-bg=\'{"a":1}\'></div>', KILDE);
+  assert.ok(html.includes('data-image="true"'));
+  assert.ok(html.includes('data-bg=\'{"a":1}\''));
+});
+
+test('srcset: komma INDE i en adresse splitter den ikke (facitbank.dk)', () => {
+  const v = '/m/a.jpg?rxy=0.5,0.46&width=160 160w, /m/a.jpg?rxy=0.5,0.46&width=320 320w';
+  const html = imp.absolutiser(`<source data-srcset="${v}">`, 'https://facitbank.dk/');
+  assert.ok(html.includes('data-srcset="https://facitbank.dk/m/a.jpg?rxy=0.5,0.46&width=160 160w, https://facitbank.dk/m/a.jpg?rxy=0.5,0.46&width=320 320w"'), html);
+});
+
+test('srcset uden mellemrum efter kommaet', () => {
+  assert.equal(imp.srcset('/a.png 1x,/b.png 2x', (s) => 'X' + s), 'X/a.png 1x, X/b.png 2x');
+});
